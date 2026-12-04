@@ -1,7 +1,3 @@
----
-name: test-validity-audit
-description: 测试有效性审计；在相关开发、审查或验收任务中按需使用。
----
 # 测试有效性审计
 关联规范：ESES-VER-001, ESES-VER-002, ESES-VER-003。
 ## 输入

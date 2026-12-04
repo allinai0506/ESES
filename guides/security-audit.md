@@ -1,7 +1,3 @@
----
-name: security-audit
-description: 安全审计；在相关开发、审查或验收任务中按需使用。
----
 # 安全审计
 关联规范：ESES-DAT-001, ESES-DAT-002, ESES-DAT-003, ESES-COR-002。
 ## 输入

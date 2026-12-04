@@ -1,16 +1,49 @@
-# ESES V1.0 · 共事智能企业管理软件工程规范
-面向人类与 Coding Agent 的跨项目工程知识资产。中央仓库建议私有，版本固定为 1.0.0。
+# ESES V1.1 · 共事智能企业管理软件工程规范
 
-## 使用
-1. 阅读 CONSTITUTION.md；按 index.json 选择当前任务适用规范。
-2. 选择 profiles 中对应技术栈；项目业务约束及性能预算由项目负责人确定，不得降低强制安全/正确性要求。
-3. 按需要执行 skills 中的检查流程；输出证据而非口头保证。
-4. 使用 `python3 checks/validate.py` 校验规范包结构；它不验证业务系统。
-5. 将整个规范包固定版本复制至项目 `.eses/`（不含 Git 元数据）；把 integration/AGENTS.md 的内容合并到原有 Agent 指令，不覆盖已有文件。Claude Code/AGY 等在各自实际支持的项目入口引用同一规范；须实测加载，不假定自动读取。
+ESES 是跨项目的工程文档规范库，不是 Agent Skills、插件或服务。18 条核心原则保持不变。guides 为普通参考文档，不自动注册任何技能。
 
-## 边界
-不绑定厂商或框架；事件溯源、本地优先、混沌工程、控制/数据平面分离、持久化对象、国际化复数形式、线性一致性和 TLA+ 均按需求选择。游戏概念不纳入。规则冲突先报告，未经批准不降级或扩大任务。禁止将项目敏感数据写回中央仓库。
+## 安装
 
-## 目录
-CONSTITUTION.md / standards / profiles / skills / checks / integration / cases / CHANGELOG.md。
-首个试点建议 HAFlow，仅用于下一次真实变更；不进行全量整改。
+Python 3.9+、Git；无需第三方 Python 包。使用已授权的 Git 凭证获取私有仓库。
+
+```bash
+git clone https://github.com/allinai0506/ESES.git
+cd ESES
+git checkout <审核通过的完整 commit SHA>
+python3 eses.py init --project /path/to/project --dry-run
+python3 eses.py init --project /path/to/project
+```
+
+CLI 从自身所在的干净 Git checkout 读取已提交的文档，记录完整 commit SHA 和内容哈希，不联网，不自动升级。
+默认接入 AGENTS.md（Codex）、CLAUDE.md（Claude Code）、GEMINI.md（Gemini/AGY 兼容入口；具体版本须实测）。不创建技能目录，不覆盖既有内容。
+可用 --agents codex,claude,gemini 选择接入对象；升级保持首次选择。
+已有 AGENTS.md 原生兼容或引用配置由项目负责人检查，避免重复加载。
+
+```bash
+python3 eses.py status --project /path/to/project
+python3 eses.py check --project /path/to/project
+python3 eses.py diff --project /path/to/project
+# 先在 ESES checkout 切换至审核通过的目标 commit
+python3 eses.py update --project /path/to/project --dry-run
+python3 eses.py update --project /path/to/project
+python3 eses.py uninstall --project /path/to/project --dry-run
+python3 eses.py uninstall --project /path/to/project
+```
+
+建议提交项目 .eses/ 和指令文件，保证团队版本一致；CLI 不提交 Git。已有手工 .eses/ 安装需先人工迁移，不自动接管。修改过的托管文件须先解决冲突，不强制覆盖。仅在项目根目录执行，运行期间不要并行编辑或运行其他安装器。异常中断后检查 Git diff 和 status，禁止盲目重试。
+
+## Agent 使用
+
+项目入口指向 .eses/CONSTITUTION.md、index.json 和相关 standards、profiles。routing 只是参考，Agent 按实际代码影响选择规范，不能仅依赖关键词。guides 可按需阅读。
+交付记录适用规则及证据，未验证不得宣称通过。CLI 仅检查文档接入和完整性，不证明业务合规。
+不扩大任务，不强制重构，不绑定技术选型。中央规范变更须评审。
+
+## 验证
+
+python3 checks/validate.py
+python3 -m unittest discover -s tests -v
+
+## 版本
+
+V1.0 基线：0ddb26b84ffb95f4dd58a0e50c4b97e12fd5e9d9。
+V1.1 发布前须完成 CLI 测试与真实 Agent 接入验证。

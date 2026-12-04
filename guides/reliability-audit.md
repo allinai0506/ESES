@@ -1,7 +1,3 @@
----
-name: reliability-audit
-description: 可靠性审计；在相关开发、审查或验收任务中按需使用。
----
 # 可靠性审计
 关联规范：ESES-REL-001, ESES-REL-002, ESES-REL-003, ESES-UX-001。
 ## 输入
