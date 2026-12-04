@@ -1,7 +1,3 @@
----
-name: performance-audit
-description: 性能审计；在相关开发、审查或验收任务中按需使用。
----
 # 性能审计
 关联规范：ESES-UX-001, ESES-UX-002, ESES-UX-003, ESES-REL-003。
 ## 输入

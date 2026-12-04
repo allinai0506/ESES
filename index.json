@@ -1,5 +1,5 @@
 {
-  "version": "1.0.0",
+  "version": "1.1.0",
   "rules": [
     {
       "id": "ESES-ARC-001",
@@ -90,6 +90,55 @@
       "id": "ESES-VER-003",
       "title": "可控交付",
       "path": "standards/verification.md"
+    }
+  ],
+  "routing": [
+    {
+      "task": "状态、审批、生命周期",
+      "rules": [
+        "ESES-COR-001",
+        "ESES-COR-002",
+        "ESES-COR-003",
+        "ESES-REL-001"
+      ]
+    },
+    {
+      "task": "异步、故障、任务停滞",
+      "rules": [
+        "ESES-REL-001",
+        "ESES-REL-002",
+        "ESES-REL-003",
+        "ESES-UX-001"
+      ]
+    },
+    {
+      "task": "性能、查询、交互",
+      "rules": [
+        "ESES-UX-001",
+        "ESES-UX-002",
+        "ESES-UX-003"
+      ]
+    },
+    {
+      "task": "权限、安全、审计",
+      "rules": [
+        "ESES-DAT-001",
+        "ESES-DAT-003"
+      ]
+    },
+    {
+      "task": "数据迁移、接口演进",
+      "rules": [
+        "ESES-DAT-002",
+        "ESES-VER-003"
+      ]
+    },
+    {
+      "task": "缺陷修复、验收",
+      "rules": [
+        "ESES-VER-001",
+        "ESES-VER-002"
+      ]
     }
   ]
 }

@@ -1,7 +1,3 @@
----
-name: state-machine-audit
-description: 状态机审计；在相关开发、审查或验收任务中按需使用。
----
 # 状态机审计
 关联规范：ESES-COR-001, ESES-COR-002, ESES-COR-003, ESES-REL-001。
 ## 输入
