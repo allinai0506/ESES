@@ -1,125 +1,184 @@
 {
-  "version": "1.2.0",
+  "version": "1.3.0",
+  "change_tiers": {
+    "L1": {
+      "label": "低风险",
+      "examples": "文案、样式、纯注释、局部非核心 UI 调整",
+      "requirement": "执行项目既有 lint 与单元测试，免填 ESES 验收表"
+    },
+    "L2": {
+      "label": "常规业务",
+      "examples": "常规接口/页面迭代、普通 Bugfix",
+      "requirement": "按触发条件加载命中规则，在 PR 中填写命令、退出码与回归证据"
+    },
+    "L3": {
+      "label": "高风险",
+      "examples": "权限/多租户、状态机、金额/账务、破坏性迁移、并发锁、AI 核心决策链路、自主性能优化",
+      "requirement": "完整验收记录 + 独立验证主体（受保护 CI 或独立审查者）"
+    }
+  },
   "rules": [
     {
       "id": "ESES-ARC-001",
+      "scope": "core",
       "title": "职责分离",
       "path": "standards/architecture.md"
     },
     {
       "id": "ESES-ARC-002",
+      "scope": "core",
       "title": "可组合性",
       "path": "standards/architecture.md"
     },
     {
       "id": "ESES-ARC-003",
+      "scope": "core",
       "title": "复杂度控制",
       "path": "standards/architecture.md"
     },
     {
       "id": "ESES-COR-001",
+      "scope": "core",
       "title": "显式状态机",
       "path": "standards/correctness.md"
     },
     {
       "id": "ESES-COR-002",
+      "scope": "core",
       "title": "业务不变量",
       "path": "standards/correctness.md"
     },
     {
       "id": "ESES-COR-003",
+      "scope": "core",
       "title": "一致性与幂等性",
       "path": "standards/correctness.md"
     },
     {
       "id": "ESES-REL-001",
+      "scope": "core",
       "title": "活性与无死锁",
       "path": "standards/reliability.md"
     },
     {
       "id": "ESES-REL-002",
+      "scope": "core",
       "title": "故障隔离与优雅降级",
       "path": "standards/reliability.md"
     },
     {
       "id": "ESES-REL-003",
+      "scope": "core",
       "title": "可观测性",
       "path": "standards/reliability.md"
     },
     {
       "id": "ESES-DAT-001",
+      "scope": "core",
       "title": "认证、授权与隐私",
       "path": "standards/data-security.md"
     },
     {
       "id": "ESES-DAT-002",
+      "scope": "core",
       "title": "数据完整性与演进",
       "path": "standards/data-security.md"
     },
     {
       "id": "ESES-DAT-003",
+      "scope": "core",
       "title": "审计与可追溯性",
       "path": "standards/data-security.md"
     },
     {
       "id": "ESES-UX-001",
+      "scope": "core",
       "title": "有界资源消耗",
       "path": "standards/performance-ux.md"
     },
     {
       "id": "ESES-UX-002",
+      "scope": "core",
       "title": "感知响应",
       "path": "standards/performance-ux.md"
     },
     {
       "id": "ESES-UX-003",
+      "scope": "core",
       "title": "认知负担最小化",
       "path": "standards/performance-ux.md"
     },
     {
       "id": "ESES-VER-001",
+      "scope": "core",
       "title": "有效验证",
       "path": "standards/verification.md"
     },
     {
       "id": "ESES-VER-002",
+      "scope": "core",
       "title": "回归与边界验证",
       "path": "standards/verification.md"
     },
     {
       "id": "ESES-VER-003",
+      "scope": "core",
       "title": "可控交付",
       "path": "standards/verification.md"
     },
     {
+      "id": "ESES-AI-001",
+      "scope": "module",
+      "title": "确定性边界与模型隔离",
+      "path": "modules/ai-engineering.md"
+    },
+    {
+      "id": "ESES-AI-002",
+      "scope": "module",
+      "title": "结构化校验与资产版本化",
+      "path": "modules/ai-engineering.md"
+    },
+    {
+      "id": "ESES-AI-003",
+      "scope": "module",
+      "title": "人工确认回路与调用预算",
+      "path": "modules/ai-engineering.md"
+    },
+    {
       "id": "ESES-OPT-001",
+      "scope": "module",
       "title": "优化契约与基线",
-      "path": "standards/autonomous-optimization.md"
+      "path": "modules/autonomous-optimization.md"
     },
     {
       "id": "ESES-OPT-002",
+      "scope": "module",
       "title": "瓶颈与快速评估共同发现",
-      "path": "standards/autonomous-optimization.md"
+      "path": "modules/autonomous-optimization.md"
     },
     {
       "id": "ESES-OPT-003",
+      "scope": "module",
       "title": "双循环与评估漂移",
-      "path": "standards/autonomous-optimization.md"
+      "path": "modules/autonomous-optimization.md"
     },
     {
       "id": "ESES-OPT-004",
+      "scope": "module",
       "title": "隔离探索与协作",
-      "path": "standards/autonomous-optimization.md"
+      "path": "modules/autonomous-optimization.md"
     },
     {
       "id": "ESES-OPT-005",
+      "scope": "module",
       "title": "独立验证与防作弊",
-      "path": "standards/autonomous-optimization.md"
+      "path": "modules/autonomous-optimization.md"
     },
     {
       "id": "ESES-OPT-006",
+      "scope": "module",
       "title": "评估证据与最终复验",
-      "path": "standards/autonomous-optimization.md"
+      "path": "modules/autonomous-optimization.md"
     }
   ],
   "routing": [
@@ -171,6 +230,17 @@
       ]
     },
     {
+      "task": "LLM/Agent 业务集成、提示词与人机协同",
+      "rules": [
+        "ESES-AI-001",
+        "ESES-AI-002",
+        "ESES-AI-003",
+        "ESES-COR-002",
+        "ESES-DAT-001",
+        "ESES-DAT-003"
+      ]
+    },
+    {
       "task": "自主优化、性能基准、代理评估、并行探索",
       "rules": [
         "ESES-OPT-001",
@@ -182,7 +252,7 @@
       ]
     },
     {
-      "task": "高风险 Agent 交付、独立验收",
+      "task": "高风险 Agent 交付、独立验收（L3）",
       "rules": [
         "ESES-OPT-005",
         "ESES-OPT-006",

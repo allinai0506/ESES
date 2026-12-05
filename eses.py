@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Install versioned ESES documents; never install Agent skills."""
 import argparse
+import difflib
 import hashlib
 import json
 import os
@@ -12,31 +13,79 @@ ROOT = Path(__file__).resolve().parent
 AGENTS = {"codex": "AGENTS.md", "claude": "CLAUDE.md", "gemini": "GEMINI.md"}
 START = b"<!-- ESES:BEGIN -->"
 END = b"<!-- ESES:END -->"
-BLOCK = START + b"\n" + """遵循项目根目录 .eses/ 中固定版本的企业工程规范。
+MANIFEST = ".eses/manifest.json"
+TOP_DOCS = {"CONSTITUTION.md", "index.json", "CHANGELOG.md"}
+DOC_DIRS = ("standards/", "modules/", "profiles/", "guides/", "integration/")
+REQUIRED_DOCS = {
+    ".eses/CONSTITUTION.md",
+    ".eses/index.json",
+    ".eses/CHANGELOG.md",
+    ".eses/integration/AGENTS.md",
+    ".eses/integration/acceptance-template.md",
+}
+
+LEGACY_BLOCK_V1_1 = (
+    START
+    + b"\n"
+    + """遵循项目根目录 .eses/ 中固定版本的企业工程规范。
 开发前读取 .eses/CONSTITUTION.md、.eses/index.json，按任务影响加载相关 standards、profiles；guides 按需参考。
 不可读取须报告；不得扩大任务范围。交付提供适用规则 ID、验证证据和未验证风险。
-""".encode() + END + b"\n"
-MANIFEST = ".eses/manifest.json"
+""".encode("utf-8")
+    + END
+    + b"\n"
+)
+
 
 def digest(data):
     return hashlib.sha256(data).hexdigest()
 
-def git(*args):
-    return subprocess.check_output(["git", "-C", str(ROOT), *args])
 
-def source():
-    if git("status", "--porcelain", "--untracked-files=normal").strip():
+LEGACY_BLOCK_SHAS = {digest(LEGACY_BLOCK_V1_1)}
+
+
+def render_block(snippet):
+    if START in snippet or END in snippet:
+        raise ValueError("integration/AGENTS.md must not contain ESES markers")
+    body = snippet.strip()
+    if not body:
+        raise ValueError("integration/AGENTS.md must not be empty")
+    return START + b"\n" + body + b"\n" + END + b"\n"
+
+
+def git(repo_root, *args):
+    return subprocess.check_output(["git", "-C", str(repo_root), *args])
+
+
+def source(repo_root=None):
+    src = Path(repo_root) if repo_root else ROOT
+    if git(src, "status", "--porcelain", "--untracked-files=normal").strip():
         raise ValueError("ESES checkout must be clean")
-    sha = git("rev-parse", "HEAD").decode().strip()
-    paths = git("ls-tree", "-r", "--name-only", "-z", sha).decode().split("\0")
-    selected = [p for p in paths if p in {"CONSTITUTION.md", "index.json", "CHANGELOG.md"}
-                or (p.startswith(("standards/", "profiles/", "guides/", "integration/"))
-                    and p.endswith(".md"))]
-    docs = {".eses/" + p: git("show", sha + ":" + p) for p in selected}
-    version = json.loads(docs[".eses/index.json"])["version"]
-    if len(docs) != {"1.1.0": 19, "1.2.0": 20}.get(version) or "skills/" in " ".join(selected):
-        raise ValueError("unexpected source document set")
-    return sha, version, docs
+    sha = git(src, "rev-parse", "HEAD").decode("utf-8").strip()
+    raw_paths = git(src, "ls-tree", "-r", "--name-only", "-z", sha).decode("utf-8")
+    paths = [p for p in raw_paths.split("\0") if p]
+    if any(p.startswith("skills/") for p in paths):
+        raise ValueError("legacy skills directory must not be distributed")
+    selected = [
+        p
+        for p in paths
+        if p in TOP_DOCS or (p.startswith(DOC_DIRS) and p.endswith(".md"))
+    ]
+    docs = {".eses/" + p: git(src, "show", sha + ":" + p) for p in selected}
+    missing = REQUIRED_DOCS - set(docs)
+    if missing:
+        raise ValueError("missing required source docs: " + ", ".join(sorted(missing)))
+    idx = json.loads(docs[".eses/index.json"].decode("utf-8"))
+    version = idx["version"]
+    rules = idx.get("rules")
+    if not isinstance(version, str) or not version.strip() or not isinstance(rules, list) or not rules:
+        raise ValueError("invalid index.json metadata")
+    for rule in rules:
+        rule_doc = ".eses/" + rule["path"]
+        if rule_doc not in docs:
+            raise ValueError("rule path missing from source docs: " + rule["path"])
+    block = render_block(docs[".eses/integration/AGENTS.md"])
+    return sha, version, docs, block
+
 
 def safe(root, name):
     rel = Path(name)
@@ -49,9 +98,25 @@ def safe(root, name):
             raise ValueError("symlink conflict: " + str(p))
     return p
 
+
 def read(root, name):
     p = safe(root, name)
     return p.read_bytes() if p.exists() else None
+
+
+def extract_block(data, name):
+    if data.count(START) != 1 or data.count(END) != 1:
+        raise ValueError("modified instruction block: " + name)
+    start_idx = data.index(START)
+    end_idx = data.index(END) + len(END)
+    if end_idx < start_idx:
+        raise ValueError("modified instruction block: " + name)
+    if data[end_idx : end_idx + 2] == b"\r\n":
+        end_idx += 2
+    elif data[end_idx : end_idx + 1] == b"\n":
+        end_idx += 1
+    return start_idx, end_idx, data[start_idx:end_idx]
+
 
 def manifest(root):
     raw = read(root, MANIFEST)
@@ -59,16 +124,21 @@ def manifest(root):
         if safe(root, ".eses").exists():
             raise ValueError("unmanaged .eses directory; migrate manually")
         return None
-    m = json.loads(raw)
+    m = json.loads(raw.decode("utf-8"))
     if m["format"] != 1 or not m["agents"] or not set(m["agents"]) <= set(AGENTS):
         raise ValueError("invalid manifest")
     if set(m["entries"]) != {AGENTS[a] for a in m["agents"]}:
         raise ValueError("invalid entry set")
+    if "block_sha256" in m and (
+        not isinstance(m["block_sha256"], str) or len(m["block_sha256"]) != 64
+    ):
+        raise ValueError("invalid block_sha256")
     for name in m["files"]:
         if not name.startswith(".eses/") or name == MANIFEST:
             raise ValueError("invalid managed path")
         safe(root, name)
     return m
+
 
 def verify(root, m):
     if not m:
@@ -84,12 +154,21 @@ def verify(root, m):
     for name, expected in m["files"].items():
         if digest(read(root, name)) != expected:
             raise ValueError("modified managed file: " + name)
+    expected_block_sha = m.get("block_sha256")
     for name in m["entries"]:
-        data = read(root, name) or b""
-        if data.count(START) != 1 or data.count(END) != 1 or data.count(BLOCK) != 1:
+        data = read(root, name)
+        if data is None:
+            raise ValueError("missing instruction file: " + name)
+        _, _, block = extract_block(data, name)
+        actual_sha = digest(block)
+        if expected_block_sha is not None:
+            if actual_sha != expected_block_sha:
+                raise ValueError("modified instruction block: " + name)
+        elif actual_sha not in LEGACY_BLOCK_SHAS:
             raise ValueError("modified instruction block: " + name)
 
-def plan(root, action, agents):
+
+def plan(root, action, agents, source_root=None):
     old = manifest(root)
     if old:
         verify(root, old)
@@ -98,11 +177,13 @@ def plan(root, action, agents):
             raise ValueError("not installed")
         changes = {p: None for p in old["files"]}
         for name, created in old["entries"].items():
-            data = read(root, name).replace(BLOCK, b"", 1)
-            changes[name] = None if created and not data else data
+            data = read(root, name)
+            start_idx, end_idx, _ = extract_block(data, name)
+            remaining = data[:start_idx] + data[end_idx:]
+            changes[name] = None if created and not remaining else remaining
         changes[MANIFEST] = None
         return changes
-    sha, version, docs = source()
+    sha, version, docs, block = source(source_root)
     if old:
         if agents and set(agents) != set(old["agents"]):
             raise ValueError("agent set change requires uninstall then init")
@@ -117,20 +198,58 @@ def plan(root, action, agents):
     if old:
         changes.update({p: None for p in old["files"] if p not in docs})
         entries = old["entries"]
+        for name in entries:
+            data = read(root, name)
+            start_idx, end_idx, _ = extract_block(data, name)
+            changes[name] = data[:start_idx] + block + data[end_idx:]
     else:
         for agent in agents:
             name = AGENTS[agent]
             data = read(root, name)
             if data and (START in data or END in data):
                 raise ValueError("existing ESES marker: " + name)
-            if data and not data.endswith(b"\n"):
-                raise ValueError("instruction file needs trailing newline: " + name)
             entries[name] = data is None
-            changes[name] = (data or b"") + BLOCK
-    m = {"format": 1, "version": version, "commit": sha, "agents": agents,
-         "entries": entries, "files": {p: digest(b) for p, b in docs.items()}}
-    changes[MANIFEST] = (json.dumps(m, indent=2, sort_keys=True) + "\n").encode()
+            if not data:
+                prefix = b""
+            elif data.endswith(b"\n"):
+                prefix = data
+            else:
+                prefix = data + b"\n"
+            changes[name] = prefix + block
+    m = {
+        "format": 1,
+        "version": version,
+        "commit": sha,
+        "agents": agents,
+        "entries": entries,
+        "block_sha256": digest(block),
+        "files": {p: digest(b) for p, b in docs.items()},
+    }
+    changes[MANIFEST] = (json.dumps(m, indent=2, sort_keys=True) + "\n").encode("utf-8")
     return {p: b for p, b in changes.items() if read(root, p) != b}
+
+
+def format_diff(root, changes):
+    lines = []
+    for name in sorted(changes):
+        new_data = changes[name]
+        old_data = read(root, name)
+        if old_data is None:
+            lines.append(f"ADD {name} ({len(new_data)} bytes)")
+        elif new_data is None:
+            lines.append(f"DELETE {name}")
+        else:
+            old_lines = old_data.decode("utf-8", errors="replace").splitlines(keepends=True)
+            new_lines = new_data.decode("utf-8", errors="replace").splitlines(keepends=True)
+            diff_lines = difflib.unified_diff(
+                old_lines,
+                new_lines,
+                fromfile="a/" + name,
+                tofile="b/" + name,
+            )
+            lines.extend(line.rstrip("\n") for line in diff_lines)
+    return "\n".join(lines)
+
 
 def write(root, name, data):
     p = safe(root, name)
@@ -148,6 +267,7 @@ def write(root, name, data):
     finally:
         if os.path.exists(temp):
             os.unlink(temp)
+
 
 def apply(root, changes):
     before = {p: read(root, p) for p in changes}
@@ -170,9 +290,12 @@ def apply(root, changes):
         if not any(folder.iterdir()):
             folder.rmdir()
 
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=["init", "status", "check", "diff", "update", "uninstall"])
+    parser.add_argument(
+        "action", choices=["init", "status", "check", "diff", "update", "uninstall"]
+    )
     parser.add_argument("--project", type=Path, required=True)
     parser.add_argument("--agents")
     parser.add_argument("--dry-run", action="store_true")
@@ -187,18 +310,27 @@ def main():
         if args.action in ("status", "check"):
             m = manifest(root)
             verify(root, m)
-            print(json.dumps({k: m[k] for k in ("version", "commit", "agents")}, ensure_ascii=False))
+            print(
+                json.dumps(
+                    {k: m[k] for k in ("version", "commit", "agents")},
+                    ensure_ascii=False,
+                )
+            )
             print("PASS: document integrity and managed instruction blocks only")
             return
         changes = plan(root, "update" if args.action == "diff" else args.action, agents)
-        for name, data in changes.items():
-            print(("DELETE" if data is None else "WRITE"), name)
         if not changes:
             print("No changes")
+        elif args.action == "diff":
+            print(format_diff(root, changes))
+        else:
+            for name in sorted(changes):
+                print(("DELETE" if changes[name] is None else "WRITE"), name)
         if not args.dry_run and args.action != "diff":
             apply(root, changes)
     except (ValueError, OSError, KeyError, TypeError, subprocess.CalledProcessError) as exc:
         parser.exit(1, "ESES: " + str(exc) + "\n")
+
 
 if __name__ == "__main__":
     main()
