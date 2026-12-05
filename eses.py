@@ -77,7 +77,12 @@ def source(repo_root=None):
     idx = json.loads(docs[".eses/index.json"].decode("utf-8"))
     version = idx["version"]
     rules = idx.get("rules")
-    if not isinstance(version, str) or not version.strip() or not isinstance(rules, list) or not rules:
+    if (
+        not isinstance(version, str)
+        or not version.strip()
+        or not isinstance(rules, list)
+        or not rules
+    ):
         raise ValueError("invalid index.json metadata")
     for rule in rules:
         rule_doc = ".eses/" + rule["path"]
@@ -133,6 +138,14 @@ def manifest(root):
         not isinstance(m["block_sha256"], str) or len(m["block_sha256"]) != 64
     ):
         raise ValueError("invalid block_sha256")
+    if "added_newlines" in m:
+        added = m["added_newlines"]
+        if (
+            not isinstance(added, list)
+            or len(added) != len(set(added))
+            or not set(added) <= set(m["entries"])
+        ):
+            raise ValueError("invalid added_newlines")
     for name in m["files"]:
         if not name.startswith(".eses/") or name == MANIFEST:
             raise ValueError("invalid managed path")
@@ -175,11 +188,15 @@ def plan(root, action, agents, source_root=None):
     if action == "uninstall":
         if not old:
             raise ValueError("not installed")
+        added_newlines = set(old.get("added_newlines", []))
         changes = {p: None for p in old["files"]}
         for name, created in old["entries"].items():
             data = read(root, name)
             start_idx, end_idx, _ = extract_block(data, name)
-            remaining = data[:start_idx] + data[end_idx:]
+            before, after = data[:start_idx], data[end_idx:]
+            if name in added_newlines and before.endswith(b"\n") and not after:
+                before = before[:-1]
+            remaining = before + after
             changes[name] = None if created and not remaining else remaining
         changes[MANIFEST] = None
         return changes
@@ -195,9 +212,11 @@ def plan(root, action, agents, source_root=None):
     agents = agents or list(AGENTS)
     changes = dict(docs)
     entries = {}
+    added_newlines = []
     if old:
         changes.update({p: None for p in old["files"] if p not in docs})
         entries = old["entries"]
+        added_newlines = sorted(old.get("added_newlines", []))
         for name in entries:
             data = read(root, name)
             start_idx, end_idx, _ = extract_block(data, name)
@@ -215,13 +234,16 @@ def plan(root, action, agents, source_root=None):
                 prefix = data
             else:
                 prefix = data + b"\n"
+                added_newlines.append(name)
             changes[name] = prefix + block
+        added_newlines.sort()
     m = {
         "format": 1,
         "version": version,
         "commit": sha,
         "agents": agents,
         "entries": entries,
+        "added_newlines": added_newlines,
         "block_sha256": digest(block),
         "files": {p: digest(b) for p, b in docs.items()},
     }

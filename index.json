@@ -13,8 +13,8 @@
     },
     "L3": {
       "label": "高风险",
-      "examples": "权限/多租户、状态机、金额/账务、破坏性迁移、并发锁、AI 核心决策链路、自主性能优化",
-      "requirement": "完整验收记录 + 独立验证主体（受保护 CI 或独立审查者）"
+      "examples": "权限/多租户、状态机、金额/账务、破坏性迁移、并发锁、规范/CLI 基础设施升级、AI 核心决策链路、自主性能优化",
+      "requirement": "完整验收记录 + 独立验证主体（受保护 CI 或独立审查者，按 ESES-VER-003 执行）"
     }
   },
   "rules": [
@@ -230,6 +230,14 @@
       ]
     },
     {
+      "task": "高风险变更、独立验收（L3）",
+      "rules": [
+        "ESES-VER-001",
+        "ESES-VER-002",
+        "ESES-VER-003"
+      ]
+    },
+    {
       "task": "LLM/Agent 业务集成、提示词与人机协同",
       "rules": [
         "ESES-AI-001",
@@ -249,16 +257,6 @@
         "ESES-OPT-004",
         "ESES-OPT-005",
         "ESES-OPT-006"
-      ]
-    },
-    {
-      "task": "高风险 Agent 交付、独立验收（L3）",
-      "rules": [
-        "ESES-OPT-005",
-        "ESES-OPT-006",
-        "ESES-VER-001",
-        "ESES-VER-002",
-        "ESES-VER-003"
       ]
     }
   ]

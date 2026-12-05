@@ -1,18 +1,33 @@
 import json
+import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 
 import eses
 
+V1_1_COMMIT = "ce8473f267afad75e25745a5cea76f9206b9e600"
+V1_2_COMMIT = "c1aa776122bf3bd6ffab3923e7033aa67e5c3b35"
+
 
 def git_run(cwd, *args):
-    subprocess.run(
+    return subprocess.run(
         ["git", "-C", str(cwd), *args],
         check=True,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
+    )
+
+
+def run_cli(script_path, *args):
+    return subprocess.run(
+        [sys.executable, str(script_path), *args],
+        check=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
     )
 
 
@@ -74,33 +89,61 @@ class InstallerEndToEndTest(unittest.TestCase):
         changes = eses.plan(self.proj, "init", agents, source_root=self.repo)
         eses.apply(self.proj, changes)
 
-    def test_roundtrip_and_missing_trailing_newline(self):
+    def test_roundtrip_strictly_reversible_without_trailing_newline(self):
         agents_file = self.proj / "AGENTS.md"
-        agents_file.write_bytes(b"original without newline")
+        original = b"original without newline"
+        agents_file.write_bytes(original)
         self.install()
         m = eses.manifest(self.proj)
         self.assertIn("block_sha256", m)
+        self.assertEqual(m["added_newlines"], ["AGENTS.md"])
         eses.verify(self.proj, m)
         self.assertIn(b"PASS/FAIL/N/A/UNVERIFIED", agents_file.read_bytes())
         # Idempotent second init
         self.assertEqual(eses.plan(self.proj, "init", None, source_root=self.repo), {})
 
+        # Uninstall must restore original bytes exactly without leaving a synthetic newline
         eses.apply(
             self.proj, eses.plan(self.proj, "uninstall", None, source_root=self.repo)
         )
-        self.assertEqual(agents_file.read_bytes(), b"original without newline\n")
+        self.assertEqual(agents_file.read_bytes(), original)
         self.assertFalse((self.proj / ".eses").exists())
         self.assertFalse((self.proj / "CLAUDE.md").exists())
         self.assertFalse((self.proj / "GEMINI.md").exists())
 
-    def test_block_and_file_drift_detected(self):
+    def test_roundtrip_without_trailing_newline_survives_update_and_footer(self):
+        agents_file = self.proj / "AGENTS.md"
+        original = b"no trailing newline"
+        agents_file.write_bytes(original)
+        self.install(agents=["codex"])
+
+        # Upgrade to v1.4.0 and uninstall -> still byte-exact
+        init_fake_eses_repo(
+            self.repo,
+            "1.4.0",
+            "遵循 .eses/ v1.4；记录 PASS/FAIL/N/A/UNVERIFIED。\n",
+        )
+        git_run(self.repo, "add", "-A")
+        git_run(self.repo, "commit", "-m", "v1.4.0")
+        eses.apply(self.proj, eses.plan(self.proj, "update", None, source_root=self.repo))
+        self.assertEqual(eses.manifest(self.proj)["added_newlines"], ["AGENTS.md"])
+        eses.apply(self.proj, eses.plan(self.proj, "uninstall", None, source_root=self.repo))
+        self.assertEqual(agents_file.read_bytes(), original)
+
+        # If user appends a footer after managed block, uninstall keeps separator newline
+        self.install(agents=["codex"])
+        footer = b"# Footer\n"
+        agents_file.write_bytes(agents_file.read_bytes() + footer)
+        eses.apply(self.proj, eses.plan(self.proj, "uninstall", None, source_root=self.repo))
+        self.assertEqual(agents_file.read_bytes(), original + b"\n" + footer)
+
+    def test_file_drift_detected(self):
         self.install(agents=["codex"])
         (self.proj / ".eses/CONSTITUTION.md").write_bytes(b"tampered")
         with self.assertRaises(ValueError):
             eses.verify(self.proj, eses.manifest(self.proj))
 
-        # Fresh project to test managed instruction block tampering
-        self.setUp()
+    def test_block_drift_detected(self):
         self.install(agents=["codex"])
         p = self.proj / "AGENTS.md"
         p.write_bytes(p.read_bytes().replace(b"PASS/FAIL", b"HACKED"))
@@ -115,7 +158,6 @@ class InstallerEndToEndTest(unittest.TestCase):
         agents_file.write_bytes(agents_file.read_bytes() + b"\n# User Footer\n")
         eses.verify(self.proj, eses.manifest(self.proj))
 
-        # Commit a new ESES version that changes integration/AGENTS.md and removes old-only.md
         (self.repo / "standards/old-only.md").unlink()
         init_fake_eses_repo(
             self.repo,
@@ -126,11 +168,9 @@ class InstallerEndToEndTest(unittest.TestCase):
         git_run(self.repo, "add", "-A")
         git_run(self.repo, "commit", "-m", "v1.4.0")
 
-        # init must reject version drift
         with self.assertRaises(ValueError):
             eses.plan(self.proj, "init", None, source_root=self.repo)
 
-        # diff must output unified diff without mutating project
         changes = eses.plan(self.proj, "update", None, source_root=self.repo)
         diff_text = eses.format_diff(self.proj, changes)
         self.assertIn("DELETE .eses/standards/old-only.md", diff_text)
@@ -139,7 +179,6 @@ class InstallerEndToEndTest(unittest.TestCase):
         self.assertIn("+++ b/AGENTS.md", diff_text)
         self.assertEqual(eses.manifest(self.proj)["version"], "1.3.0")
 
-        # Apply update
         eses.apply(self.proj, changes)
         m = eses.manifest(self.proj)
         self.assertEqual(m["version"], "1.4.0")
@@ -151,35 +190,125 @@ class InstallerEndToEndTest(unittest.TestCase):
         self.assertIn("v1.4 规范", updated_agents)
         self.assertIn("# User Footer", updated_agents)
 
-    def test_legacy_v1_1_manifest_upgrades_cleanly(self):
-        # Simulate a project installed with v1.1/v1.2 (no block_sha256, old BLOCK text)
-        doc_bytes = b"# Old Constitution\n"
-        (self.proj / ".eses").mkdir()
-        (self.proj / ".eses/CONSTITUTION.md").write_bytes(doc_bytes)
-        (self.proj / "AGENTS.md").write_bytes(b"team rules\n" + eses.LEGACY_BLOCK_V1_1)
-        legacy_manifest = {
-            "format": 1,
-            "version": "1.2.0",
-            "commit": "0" * 40,
-            "agents": ["codex"],
-            "entries": {"AGENTS.md": False},
-            "files": {".eses/CONSTITUTION.md": eses.digest(doc_bytes)},
-        }
-        (self.proj / ".eses/manifest.json").write_text(
-            json.dumps(legacy_manifest, indent=2) + "\n", encoding="utf-8"
-        )
+    def test_real_git_history_v1_1_to_v1_2_to_current_upgrade_chain(self):
+        # Verify full git history is available (do not silently skip per ESES-VER-001)
+        for commit in (V1_1_COMMIT, V1_2_COMMIT):
+            proc = subprocess.run(
+                ["git", "-C", str(eses.ROOT), "cat-file", "-e", commit + "^{commit}"],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+            )
+            self.assertEqual(
+                proc.returncode,
+                0,
+                f"Full git history required for upgrade test ({commit} missing; run git fetch --unshallow)",
+            )
 
-        # Must pass verify and upgrade smoothly to v1.3.0
-        eses.verify(self.proj, eses.manifest(self.proj))
-        changes = eses.plan(self.proj, "update", None, source_root=self.repo)
-        eses.apply(self.proj, changes)
-        m = eses.manifest(self.proj)
-        self.assertEqual(m["version"], "1.3.0")
-        self.assertIn("block_sha256", m)
-        eses.verify(self.proj, m)
-        content = (self.proj / "AGENTS.md").read_text(encoding="utf-8")
-        self.assertTrue(content.startswith("team rules\n"))
-        self.assertIn("PASS/FAIL/N/A/UNVERIFIED", content)
+        base = Path(self.tmp.name)
+        hist_repo = base / "hist-eses"
+        proj = base / "real-upgrade-proj"
+        proj.mkdir()
+
+        git_run(eses.ROOT, "clone", "--no-hardlinks", str(eses.ROOT), str(hist_repo))
+        git_run(hist_repo, "config", "user.email", "ci@example.com")
+        git_run(hist_repo, "config", "user.name", "CI")
+
+        originals = {
+            "AGENTS.md": "# 业务项目 AGENTS\n保留原有 Codex 约定。\n".encode("utf-8"),
+            "CLAUDE.md": "# 业务项目 CLAUDE\n保留原有 Claude 约定。\n".encode("utf-8"),
+            "GEMINI.md": "# Business GEMINI\nKeep existing Gemini rules.\n".encode("utf-8"),
+        }
+        for name, content in originals.items():
+            (proj / name).write_bytes(content)
+
+        # 1. Install real ESES v1.1.0 using historical v1.1.0 eses.py
+        git_run(hist_repo, "checkout", "--detach", V1_1_COMMIT)
+        run_cli(hist_repo / "eses.py", "init", "--project", str(proj))
+        run_cli(hist_repo / "eses.py", "check", "--project", str(proj))
+        m11 = eses.manifest(proj)
+        self.assertEqual(m11["version"], "1.1.0")
+        self.assertEqual(m11["commit"], V1_1_COMMIT)
+        self.assertEqual(len(m11["files"]), 19)
+
+        # 2. Upgrade to real ESES v1.2.0 using historical v1.2.0 eses.py
+        git_run(hist_repo, "checkout", "--detach", V1_2_COMMIT)
+        run_cli(hist_repo / "eses.py", "update", "--project", str(proj))
+        run_cli(hist_repo / "eses.py", "check", "--project", str(proj))
+        m12 = eses.manifest(proj)
+        self.assertEqual(m12["version"], "1.2.0")
+        self.assertEqual(m12["commit"], V1_2_COMMIT)
+        self.assertEqual(len(m12["files"]), 20)
+        self.assertTrue((proj / ".eses/standards/autonomous-optimization.md").is_file())
+
+        # Append custom user footer after managed block on CLAUDE.md
+        claude_footer = "\n## 项目补充说明\n升级不得丢失本段内容。\n".encode("utf-8")
+        claude_path = proj / "CLAUDE.md"
+        claude_path.write_bytes(claude_path.read_bytes() + claude_footer)
+        run_cli(hist_repo / "eses.py", "check", "--project", str(proj))
+
+        # 3. Commit current working tree of eses.ROOT onto hist_repo and upgrade to current
+        git_run(hist_repo, "checkout", "-B", "under-test", V1_2_COMMIT)
+        for child in list(hist_repo.iterdir()):
+            if child.name == ".git":
+                continue
+            if child.is_dir():
+                shutil.rmtree(child)
+            else:
+                child.unlink()
+        raw_files = git_run(
+            eses.ROOT, "ls-files", "--cached", "--others", "--exclude-standard", "-z"
+        ).stdout.decode("utf-8")
+        for rel in raw_files.split("\0"):
+            if not rel or "__pycache__" in rel or rel.endswith(".pyc"):
+                continue
+            src_file = eses.ROOT / rel
+            if src_file.is_file():
+                dst_file = hist_repo / rel
+                dst_file.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(src_file, dst_file)
+        git_run(hist_repo, "add", "-A")
+        git_run(hist_repo, "commit", "--allow-empty", "-m", "current under test")
+
+        diff_out = run_cli(hist_repo / "eses.py", "diff", "--project", str(proj)).stdout
+        self.assertIn("DELETE .eses/standards/autonomous-optimization.md", diff_out)
+        self.assertIn("ADD .eses/modules/autonomous-optimization.md", diff_out)
+        self.assertIn("ADD .eses/modules/ai-engineering.md", diff_out)
+        self.assertIn("--- a/AGENTS.md", diff_out)
+
+        run_cli(hist_repo / "eses.py", "update", "--project", str(proj))
+        run_cli(hist_repo / "eses.py", "check", "--project", str(proj))
+
+        expected_version = json.loads(
+            (eses.ROOT / "index.json").read_text(encoding="utf-8")
+        )["version"]
+        m13 = eses.manifest(proj)
+        self.assertEqual(m13["version"], expected_version)
+        self.assertIn("block_sha256", m13)
+        self.assertFalse((proj / ".eses/standards/autonomous-optimization.md").exists())
+        self.assertTrue((proj / ".eses/modules/autonomous-optimization.md").is_file())
+        self.assertTrue((proj / ".eses/modules/ai-engineering.md").is_file())
+
+        # Byte-exact check of non-managed user regions in AGENTS.md, CLAUDE.md, GEMINI.md
+        expected_after = {
+            "AGENTS.md": b"",
+            "CLAUDE.md": claude_footer,
+            "GEMINI.md": b"",
+        }
+        for name, orig_bytes in originals.items():
+            raw = (proj / name).read_bytes()
+            start_idx, end_idx, block_bytes = eses.extract_block(raw, name)
+            self.assertEqual(raw[:start_idx], orig_bytes)
+            self.assertEqual(raw[end_idx:], expected_after[name])
+            self.assertIn(b"PASS/FAIL/N/A/UNVERIFIED", block_bytes)
+
+        # 4. Uninstall and verify byte-exact restoration of all three host files
+        run_cli(hist_repo / "eses.py", "uninstall", "--project", str(proj))
+        self.assertFalse((proj / ".eses").exists())
+        self.assertEqual((proj / "AGENTS.md").read_bytes(), originals["AGENTS.md"])
+        self.assertEqual(
+            (proj / "CLAUDE.md").read_bytes(), originals["CLAUDE.md"] + claude_footer
+        )
+        self.assertEqual((proj / "GEMINI.md").read_bytes(), originals["GEMINI.md"])
 
     def test_dirty_repo_rejected(self):
         (self.repo / "dirty.txt").write_text("untracked", encoding="utf-8")
