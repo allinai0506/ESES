@@ -1,5 +1,5 @@
 {
-  "version": "1.1.0",
+  "version": "1.2.0",
   "rules": [
     {
       "id": "ESES-ARC-001",
@@ -90,6 +90,36 @@
       "id": "ESES-VER-003",
       "title": "可控交付",
       "path": "standards/verification.md"
+    },
+    {
+      "id": "ESES-OPT-001",
+      "title": "优化契约与基线",
+      "path": "standards/autonomous-optimization.md"
+    },
+    {
+      "id": "ESES-OPT-002",
+      "title": "瓶颈与快速评估共同发现",
+      "path": "standards/autonomous-optimization.md"
+    },
+    {
+      "id": "ESES-OPT-003",
+      "title": "双循环与评估漂移",
+      "path": "standards/autonomous-optimization.md"
+    },
+    {
+      "id": "ESES-OPT-004",
+      "title": "隔离探索与协作",
+      "path": "standards/autonomous-optimization.md"
+    },
+    {
+      "id": "ESES-OPT-005",
+      "title": "独立验证与防作弊",
+      "path": "standards/autonomous-optimization.md"
+    },
+    {
+      "id": "ESES-OPT-006",
+      "title": "评估证据与最终复验",
+      "path": "standards/autonomous-optimization.md"
     }
   ],
   "routing": [
@@ -138,6 +168,27 @@
       "rules": [
         "ESES-VER-001",
         "ESES-VER-002"
+      ]
+    },
+    {
+      "task": "自主优化、性能基准、代理评估、并行探索",
+      "rules": [
+        "ESES-OPT-001",
+        "ESES-OPT-002",
+        "ESES-OPT-003",
+        "ESES-OPT-004",
+        "ESES-OPT-005",
+        "ESES-OPT-006"
+      ]
+    },
+    {
+      "task": "高风险 Agent 交付、独立验收",
+      "rules": [
+        "ESES-OPT-005",
+        "ESES-OPT-006",
+        "ESES-VER-001",
+        "ESES-VER-002",
+        "ESES-VER-003"
       ]
     }
   ]

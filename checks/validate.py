@@ -5,7 +5,7 @@ import re
 root = Path(__file__).resolve().parents[1]
 idx = json.loads((root / 'index.json').read_text(encoding='utf-8'))
 ids = [r['id'] for r in idx['rules']]
-if len(ids) != 18 or len(set(ids)) != 18:
+if len(ids) != 24 or len(set(ids)) != 24:
     raise SystemExit('invalid rule IDs')
 for r in idx['rules']:
     for p in (root / r['path'], root / 'CONSTITUTION.md'):
@@ -14,7 +14,7 @@ for r in idx['rules']:
 for route in idx['routing']:
     if not set(route['rules']) <= set(ids):
         raise SystemExit('invalid routing')
-for folder, count in [('standards', 6), ('profiles', 3), ('guides', 5)]:
+for folder, count in [('standards', 7), ('profiles', 3), ('guides', 5)]:
     paths = list((root / folder).glob('*.md'))
     if len(paths) != count:
         raise SystemExit('invalid file count: ' + folder)
@@ -23,4 +23,4 @@ for folder, count in [('standards', 6), ('profiles', 3), ('guides', 5)]:
             raise SystemExit('invalid reference: ' + str(p))
 if (root / 'skills').exists():
     raise SystemExit('legacy skills directory must not be distributed')
-print('PASS: 18 rules, 6 standards, 3 profiles, 5 reference guides; structure only.')
+print('PASS: 24 rules, 7 standards, 3 profiles, 5 reference guides; structure only.')
