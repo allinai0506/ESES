@@ -34,7 +34,7 @@ def source():
                     and p.endswith(".md"))]
     docs = {".eses/" + p: git("show", sha + ":" + p) for p in selected}
     version = json.loads(docs[".eses/index.json"])["version"]
-    if len(docs) != 19 or "skills/" in " ".join(selected):
+    if len(docs) != {"1.1.0": 19, "1.2.0": 20}.get(version) or "skills/" in " ".join(selected):
         raise ValueError("unexpected source document set")
     return sha, version, docs
 
