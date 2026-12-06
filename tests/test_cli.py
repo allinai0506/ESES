@@ -1,3 +1,5 @@
+from contextlib import redirect_stderr
+import io
 import json
 import os
 import shutil
@@ -199,6 +201,109 @@ class InstallerEndToEndTest(unittest.TestCase):
         self.assertEqual(eses.manifest(self.proj)["version"], "1.3.1")
         eses.verify(self.proj, eses.manifest(self.proj))
 
+    def test_rollback_preserves_externally_modified_file_and_reports_conflict(self):
+        # Scenario A: AGENTS.md modified externally after write, before manifest fails
+        agents_file = self.proj / "AGENTS.md"
+        agents_file.write_bytes(b"# Original\n")
+        planned = eses.plan(self.proj, "init", ["codex"], source_root=self.repo)
+        external_edit = b"# Original\n# Added by another agent after AGENTS.md write\n"
+        real_write = eses.write
+
+        def edit_then_fail_manifest(root, name, data):
+            if name == eses.MANIFEST and data is not None:
+                agents_file.write_bytes(external_edit)
+                raise OSError("simulated manifest failure")
+            real_write(root, name, data)
+
+        with patch("eses.write", side_effect=edit_then_fail_manifest):
+            with self.assertRaises(ValueError) as ctx:
+                eses.apply(self.proj, planned)
+
+        msg = str(ctx.exception)
+        self.assertIn("simulated manifest failure", msg)
+        self.assertIn("rollback incomplete", msg)
+        self.assertIn("preserved externally modified files", msg)
+        self.assertIn("AGENTS.md", msg)
+        # Externally modified file must be preserved, while untouched .eses/ files rolled back
+        self.assertEqual(agents_file.read_bytes(), external_edit)
+        self.assertFalse((self.proj / ".eses").exists())
+
+        # Scenario B: deleted file recreated externally before rollback during update
+        self.install(agents=["codex"])
+        pre_update_agents = agents_file.read_bytes()
+        (self.repo / "standards/old-only.md").unlink()
+        init_fake_eses_repo(
+            self.repo,
+            "1.4.0",
+            "遵循 .eses/ v1.4；记录 PASS/FAIL/N/A/UNVERIFIED。\n",
+            {"modules/ai-engineering.md": "# AI\n"},
+        )
+        git_run(self.repo, "add", "-A")
+        git_run(self.repo, "commit", "-m", "v1.4.0")
+        update_plan = eses.plan(self.proj, "update", None, source_root=self.repo)
+        recreated_bytes = b"# Recreated externally during update\n"
+        old_only_path = self.proj / ".eses/standards/old-only.md"
+
+        def recreate_deleted_then_fail(root, name, data):
+            if name == eses.MANIFEST and data is not None:
+                old_only_path.write_bytes(recreated_bytes)
+                raise OSError("simulated update manifest failure")
+            real_write(root, name, data)
+
+        with patch("eses.write", side_effect=recreate_deleted_then_fail):
+            with self.assertRaises(ValueError) as ctx2:
+                eses.apply(self.proj, update_plan)
+
+        msg2 = str(ctx2.exception)
+        self.assertIn("rollback incomplete", msg2)
+        self.assertIn(".eses/standards/old-only.md", msg2)
+        self.assertEqual(old_only_path.read_bytes(), recreated_bytes)
+        self.assertEqual(agents_file.read_bytes(), pre_update_agents)
+        self.assertFalse((self.proj / ".eses/modules").exists())
+
+    def test_cleanup_preserves_preexisting_empty_directories(self):
+        self.install(agents=["codex"])
+        preexisting = self.proj / ".eses/preexisting_empty/sub"
+        preexisting.mkdir(parents=True)
+
+        # Case A: failed update creates .eses/modules/ then rolls back -> removes modules/, keeps preexisting
+        (self.repo / "standards/old-only.md").unlink()
+        init_fake_eses_repo(
+            self.repo,
+            "1.4.0",
+            "遵循 .eses/ v1.4；记录 PASS/FAIL/N/A/UNVERIFIED。\n",
+            {"modules/ai-engineering.md": "# AI\n"},
+        )
+        git_run(self.repo, "add", "-A")
+        git_run(self.repo, "commit", "-m", "v1.4.0")
+        update_plan = eses.plan(self.proj, "update", None, source_root=self.repo)
+        real_write = eses.write
+
+        def fail_manifest(root, name, data):
+            if name == eses.MANIFEST and data is not None:
+                raise OSError("simulated manifest failure")
+            real_write(root, name, data)
+
+        with patch("eses.write", side_effect=fail_manifest):
+            with self.assertRaises(OSError):
+                eses.apply(self.proj, update_plan)
+
+        self.assertFalse((self.proj / ".eses/modules").exists())
+        self.assertTrue(preexisting.is_dir())
+        eses.verify(self.proj, eses.manifest(self.proj))
+
+        # Case B: successful update still preserves preexisting empty dirs
+        eses.apply(self.proj, eses.plan(self.proj, "update", None, source_root=self.repo))
+        self.assertTrue((self.proj / ".eses/modules/ai-engineering.md").is_file())
+        self.assertTrue(preexisting.is_dir())
+
+        # Case C: uninstall cleans emptied managed subdirs, preserves preexisting empty dirs
+        eses.apply(self.proj, eses.plan(self.proj, "uninstall", None, source_root=self.repo))
+        self.assertFalse((self.proj / ".eses/standards").exists())
+        self.assertFalse((self.proj / ".eses/modules").exists())
+        self.assertFalse((self.proj / ".eses/integration").exists())
+        self.assertTrue(preexisting.is_dir())
+
     def test_project_lock_rejects_overlapping_eses_operations(self):
         if eses.fcntl is None:
             self.skipTest("fcntl unavailable on this platform")
@@ -206,6 +311,16 @@ class InstallerEndToEndTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "another ESES operation"):
                 with eses.project_lock(self.proj):
                     pass
+
+    def test_non_posix_lock_emits_explicit_warning(self):
+        buf = io.StringIO()
+        with patch.object(eses, "fcntl", None):
+            with redirect_stderr(buf):
+                with eses.project_lock(self.proj):
+                    pass
+        output = buf.getvalue()
+        self.assertIn("non-POSIX", output)
+        self.assertIn("process lock unavailable", output)
 
     def test_mid_apply_failure_rolls_back_empty_eses_and_allows_reinstall(self):
         agents_file = self.proj / "AGENTS.md"

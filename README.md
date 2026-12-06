@@ -20,6 +20,7 @@ python3 eses.py init --project /path/to/project
 - CLI 从干净 Git checkout 读取文档，记录完整 commit SHA、文件哈希与托管指令块哈希（`block_sha256`），不联网、不自动升级。
 - 注入项目指令文件的托管块以 `integration/AGENTS.md` 为唯一真相源；支持从 v1.1/v1.2 平滑升级并自动同步更新托管块。
 - 默认接入 `AGENTS.md`、`CLAUDE.md`、`GEMINI.md`。**若项目中的 Claude/Gemini 已配置原生读取或引用 `AGENTS.md`，建议使用 `--agents codex` 避免重复加载上下文**；升级保持首次选择。
+- 写操作在 POSIX 平台（macOS/Linux）使用 `fcntl.flock` 防止并发冲突；**非 POSIX 平台（如 Windows）无跨进程文件锁保护**，执行时会向 `stderr` 输出明确告警，请勿并发执行写操作（仍保留写前与回滚前快照比对以防静默覆盖）。
 - 建议将 `integration/pr-template.md` 合并到业务项目的 `.github/pull_request_template.md`。
 
 ```bash
