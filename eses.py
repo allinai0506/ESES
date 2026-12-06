@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Install versioned ESES documents; never install Agent skills."""
 import argparse
+from contextlib import contextmanager
 import difflib
 import hashlib
 import json
@@ -8,6 +9,11 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+
+try:
+    import fcntl
+except ImportError:  # pragma: no cover - non-POSIX fallback
+    fcntl = None
 
 ROOT = Path(__file__).resolve().parent
 AGENTS = {"codex": "AGENTS.md", "claude": "CLAUDE.md", "gemini": "GEMINI.md"}
@@ -36,11 +42,40 @@ LEGACY_BLOCK_V1_1 = (
 )
 
 
+class ChangePlan(dict):
+    """Planned file changes paired with the exact pre-change disk snapshot."""
+
+    def __init__(self, changes, before, expect_no_eses_dir=False):
+        super().__init__(changes)
+        self.before = dict(before)
+        self.expect_no_eses_dir = expect_no_eses_dir
+
+
 def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
 LEGACY_BLOCK_SHAS = {digest(LEGACY_BLOCK_V1_1)}
+
+
+@contextmanager
+def project_lock(root):
+    if fcntl is None:
+        yield
+        return
+    lock_name = "eses-" + digest(str(root).encode("utf-8"))[:16] + ".lock"
+    lock_path = Path(tempfile.gettempdir()) / lock_name
+    with open(lock_path, "a+b") as handle:
+        try:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise ValueError(
+                "another ESES operation is in progress for this project"
+            ) from exc
+        try:
+            yield
+        finally:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
 
 
 def render_block(snippet):
@@ -123,8 +158,9 @@ def extract_block(data, name):
     return start_idx, end_idx, data[start_idx:end_idx]
 
 
-def manifest(root):
-    raw = read(root, MANIFEST)
+def manifest(root, reader=None):
+    get_bytes = reader or (lambda n: read(root, n))
+    raw = get_bytes(MANIFEST)
     if raw is None:
         if safe(root, ".eses").exists():
             raise ValueError("unmanaged .eses directory; migrate manually")
@@ -153,9 +189,10 @@ def manifest(root):
     return m
 
 
-def verify(root, m):
+def verify(root, m, reader=None):
     if not m:
         raise ValueError("ESES not installed")
+    get_bytes = reader or (lambda n: read(root, n))
     actual = set()
     for p in safe(root, ".eses").rglob("*"):
         if p.is_symlink():
@@ -165,11 +202,11 @@ def verify(root, m):
     if actual != set(m["files"]) | {MANIFEST}:
         raise ValueError("unexpected or missing managed files")
     for name, expected in m["files"].items():
-        if digest(read(root, name)) != expected:
+        if digest(get_bytes(name)) != expected:
             raise ValueError("modified managed file: " + name)
     expected_block_sha = m.get("block_sha256")
     for name in m["entries"]:
-        data = read(root, name)
+        data = get_bytes(name)
         if data is None:
             raise ValueError("missing instruction file: " + name)
         _, _, block = extract_block(data, name)
@@ -182,16 +219,23 @@ def verify(root, m):
 
 
 def plan(root, action, agents, source_root=None):
-    old = manifest(root)
+    snapshot = {}
+
+    def peek(name):
+        if name not in snapshot:
+            snapshot[name] = read(root, name)
+        return snapshot[name]
+
+    old = manifest(root, reader=peek)
     if old:
-        verify(root, old)
+        verify(root, old, reader=peek)
     if action == "uninstall":
         if not old:
             raise ValueError("not installed")
         added_newlines = set(old.get("added_newlines", []))
         changes = {p: None for p in old["files"]}
         for name, created in old["entries"].items():
-            data = read(root, name)
+            data = peek(name)
             start_idx, end_idx, _ = extract_block(data, name)
             before, after = data[:start_idx], data[end_idx:]
             if name in added_newlines and before.endswith(b"\n") and not after:
@@ -199,7 +243,12 @@ def plan(root, action, agents, source_root=None):
             remaining = before + after
             changes[name] = None if created and not remaining else remaining
         changes[MANIFEST] = None
-        return changes
+        diff_changes = {p: b for p, b in changes.items() if peek(p) != b}
+        return ChangePlan(
+            diff_changes,
+            {p: snapshot[p] for p in diff_changes},
+            expect_no_eses_dir=False,
+        )
     sha, version, docs, block = source(source_root)
     if old:
         if agents and set(agents) != set(old["agents"]):
@@ -218,13 +267,13 @@ def plan(root, action, agents, source_root=None):
         entries = old["entries"]
         added_newlines = sorted(old.get("added_newlines", []))
         for name in entries:
-            data = read(root, name)
+            data = peek(name)
             start_idx, end_idx, _ = extract_block(data, name)
             changes[name] = data[:start_idx] + block + data[end_idx:]
     else:
         for agent in agents:
             name = AGENTS[agent]
-            data = read(root, name)
+            data = peek(name)
             if data and (START in data or END in data):
                 raise ValueError("existing ESES marker: " + name)
             entries[name] = data is None
@@ -248,7 +297,12 @@ def plan(root, action, agents, source_root=None):
         "files": {p: digest(b) for p, b in docs.items()},
     }
     changes[MANIFEST] = (json.dumps(m, indent=2, sort_keys=True) + "\n").encode("utf-8")
-    return {p: b for p, b in changes.items() if read(root, p) != b}
+    diff_changes = {p: b for p, b in changes.items() if peek(p) != b}
+    return ChangePlan(
+        diff_changes,
+        {p: snapshot[p] for p in diff_changes},
+        expect_no_eses_dir=(old is None),
+    )
 
 
 def format_diff(root, changes):
@@ -276,7 +330,7 @@ def format_diff(root, changes):
 def write(root, name, data):
     p = safe(root, name)
     if data is None:
-        p.unlink()
+        p.unlink(missing_ok=True)
         return
     p.parent.mkdir(parents=True, exist_ok=True)
     fd, temp = tempfile.mkstemp(dir=p.parent)
@@ -291,26 +345,57 @@ def write(root, name, data):
             os.unlink(temp)
 
 
-def apply(root, changes):
-    before = {p: read(root, p) for p in changes}
+def cleanup_empty_eses(root):
+    folder = root / ".eses"
+    if folder.is_symlink() or not folder.is_dir():
+        return
+    for p in sorted(folder.rglob("*"), key=lambda x: len(x.parts), reverse=True):
+        if p.is_dir() and not p.is_symlink() and not any(p.iterdir()):
+            p.rmdir()
+    if not any(folder.iterdir()):
+        folder.rmdir()
+
+
+def apply(root, changes, before=None):
+    if not changes:
+        return
+    if before is None:
+        if isinstance(changes, ChangePlan):
+            before = changes.before
+        else:
+            raise ValueError("apply requires pre-change snapshot from plan()")
+    expect_no_eses_dir = (
+        isinstance(changes, ChangePlan) and changes.expect_no_eses_dir
+    )
+    if expect_no_eses_dir and (root / ".eses").exists():
+        raise ValueError("concurrent change: .eses")
+    for p in changes:
+        if p not in before:
+            raise ValueError("missing snapshot for path: " + p)
+        if read(root, p) != before[p]:
+            raise ValueError("concurrent change: " + p)
+
+    def sort_key(path):
+        if path == MANIFEST:
+            return (2, path)
+        if path.startswith(".eses/"):
+            return (0, path)
+        return (1, path)
+
+    ordered = sorted(changes, key=sort_key)
     done = []
     try:
-        for p, data in changes.items():
+        for p in ordered:
             if read(root, p) != before[p]:
                 raise ValueError("concurrent change: " + p)
-            write(root, p, data)
+            write(root, p, changes[p])
             done.append(p)
     except Exception:
         for p in reversed(done):
             write(root, p, before[p])
         raise
-    folder = safe(root, ".eses")
-    if folder.exists():
-        for p in sorted(folder.rglob("*"), key=lambda x: len(x.parts), reverse=True):
-            if p.is_dir() and not any(p.iterdir()):
-                p.rmdir()
-        if not any(folder.iterdir()):
-            folder.rmdir()
+    finally:
+        cleanup_empty_eses(root)
 
 
 def main():
@@ -340,16 +425,26 @@ def main():
             )
             print("PASS: document integrity and managed instruction blocks only")
             return
-        changes = plan(root, "update" if args.action == "diff" else args.action, agents)
-        if not changes:
-            print("No changes")
-        elif args.action == "diff":
-            print(format_diff(root, changes))
-        else:
-            for name in sorted(changes):
-                print(("DELETE" if changes[name] is None else "WRITE"), name)
-        if not args.dry_run and args.action != "diff":
-            apply(root, changes)
+        if args.dry_run or args.action == "diff":
+            changes = plan(
+                root, "update" if args.action == "diff" else args.action, agents
+            )
+            if not changes:
+                print("No changes")
+            elif args.action == "diff":
+                print(format_diff(root, changes))
+            else:
+                for name in sorted(changes):
+                    print(("DELETE" if changes[name] is None else "WRITE"), name)
+            return
+        with project_lock(root):
+            changes = plan(root, args.action, agents)
+            if not changes:
+                print("No changes")
+            else:
+                for name in sorted(changes):
+                    print(("DELETE" if changes[name] is None else "WRITE"), name)
+                apply(root, changes)
     except (ValueError, OSError, KeyError, TypeError, subprocess.CalledProcessError) as exc:
         parser.exit(1, "ESES: " + str(exc) + "\n")
 
