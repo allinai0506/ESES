@@ -1,0 +1,46 @@
+name: ESES CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  validate-and-test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.9", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Validate specification structure
+        run: python3 checks/validate.py
+
+      - name: Run CLI unit and end-to-end tests (including v1.1 -> v1.2 -> HEAD upgrade)
+        run: python3 -m unittest discover -s tests -v
+
+      - name: Smoke test CLI byte-exact roundtrip against live repository checkout
+        run: |
+          TMP_PROJ="$(mktemp -d)"
+          trap 'rm -rf "$TMP_PROJ"' EXIT
+          printf 'existing project guide without trailing newline' > "$TMP_PROJ/AGENTS.md"
+          ORIG_SHA="$(python3 -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$TMP_PROJ/AGENTS.md")"
+          python3 eses.py init --project "$TMP_PROJ" --dry-run
+          python3 eses.py init --project "$TMP_PROJ"
+          python3 eses.py status --project "$TMP_PROJ"
+          python3 eses.py check --project "$TMP_PROJ"
+          python3 eses.py diff --project "$TMP_PROJ"
+          python3 eses.py uninstall --project "$TMP_PROJ" --dry-run
+          python3 eses.py uninstall --project "$TMP_PROJ"
+          test ! -e "$TMP_PROJ/.eses"
+          test ! -e "$TMP_PROJ/CLAUDE.md"
+          test ! -e "$TMP_PROJ/GEMINI.md"
+          AFTER_SHA="$(python3 -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$TMP_PROJ/AGENTS.md")"
+          test "$ORIG_SHA" = "$AFTER_SHA"
