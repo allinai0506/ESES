@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 
 try:
@@ -60,7 +61,13 @@ LEGACY_BLOCK_SHAS = {digest(LEGACY_BLOCK_V1_1)}
 
 @contextmanager
 def project_lock(root):
+    """POSIX-only advisory lock via fcntl.flock; non-POSIX runs without cross-process locking."""
     if fcntl is None:
+        print(
+            "ESES WARNING: process lock unavailable on non-POSIX platform (no fcntl); "
+            "do not run concurrent ESES write operations on this project",
+            file=sys.stderr,
+        )
         yield
         return
     lock_name = "eses-" + digest(str(root).encode("utf-8"))[:16] + ".lock"
@@ -345,15 +352,38 @@ def write(root, name, data):
             os.unlink(temp)
 
 
-def cleanup_empty_eses(root):
-    folder = root / ".eses"
-    if folder.is_symlink() or not folder.is_dir():
-        return
-    for p in sorted(folder.rglob("*"), key=lambda x: len(x.parts), reverse=True):
-        if p.is_dir() and not p.is_symlink() and not any(p.iterdir()):
-            p.rmdir()
-    if not any(folder.iterdir()):
-        folder.rmdir()
+def create_missing_dirs(root, p, created_dirs):
+    missing = []
+    cur = p.parent
+    while cur != root and not cur.exists():
+        missing.append(cur)
+        cur = cur.parent
+    for d in reversed(missing):
+        try:
+            d.mkdir()
+            created_dirs.add(d)
+        except FileExistsError:
+            pass
+
+
+def deleted_eses_dirs(root, changes):
+    eses_root = root / ".eses"
+    dirs = set()
+    for name, data in changes.items():
+        if data is None and name.startswith(".eses/"):
+            cur = (root / name).parent
+            while cur != root:
+                dirs.add(cur)
+                if cur == eses_root:
+                    break
+                cur = cur.parent
+    return dirs
+
+
+def cleanup_dirs(dirs):
+    for d in sorted(dirs, key=lambda x: len(x.parts), reverse=True):
+        if d.is_dir() and not d.is_symlink() and not any(d.iterdir()):
+            d.rmdir()
 
 
 def apply(root, changes, before=None):
@@ -384,18 +414,40 @@ def apply(root, changes, before=None):
 
     ordered = sorted(changes, key=sort_key)
     done = []
+    created_dirs = set()
     try:
         for p in ordered:
             if read(root, p) != before[p]:
                 raise ValueError("concurrent change: " + p)
+            if changes[p] is not None:
+                create_missing_dirs(root, safe(root, p), created_dirs)
             write(root, p, changes[p])
             done.append(p)
-    except Exception:
+    except Exception as exc:
+        conflicts = []
+        incomplete = []
         for p in reversed(done):
-            write(root, p, before[p])
+            try:
+                current = read(root, p)
+                if current != changes[p]:
+                    conflicts.append(p)
+                    continue
+                write(root, p, before[p])
+            except Exception as rb_exc:
+                incomplete.append(f"{p} ({rb_exc})")
+        cleanup_dirs(created_dirs)
+        if conflicts or incomplete:
+            parts = [f"apply failed ({exc}); rollback incomplete"]
+            if conflicts:
+                parts.append(
+                    "preserved externally modified files: " + ", ".join(conflicts)
+                )
+            if incomplete:
+                parts.append("unrecovered files: " + ", ".join(incomplete))
+            raise ValueError("; ".join(parts)) from exc
         raise
-    finally:
-        cleanup_empty_eses(root)
+    else:
+        cleanup_dirs(created_dirs | deleted_eses_dirs(root, changes))
 
 
 def main():
