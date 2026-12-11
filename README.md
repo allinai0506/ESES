@@ -1,7 +1,7 @@
-# ESES V1.3 · 共事智能企业管理软件工程规范
+# ESES V1.4.0 · 共事智能企业管理软件工程规范
 
 ESES 是面向人类与 Coding Agent 的跨项目工程文档规范库（非 Skills 插件或运行服务）：
-- **核心宪法（18 条）**：位于 `CONSTITUTION.md` 与 `standards/`，作为日常业务开发的常驻基线，并配合 **L1/L2/L3 变更分级**控制合规成本。
+- **核心宪法（19 条）**：位于 `CONSTITUTION.md` 与 `standards/`，作为日常业务开发的常驻基线；新增 `ESES-ENV-001` 统一管理语言运行时、构建工具及跨环境版本一致性，并配合 **L1/L2/L3 变更分级**控制合规成本。
 - **专项扩展模块（按需加载）**：位于 `modules/`，包含 AI-Native 企业软件边界（`ai-engineering.md`）与自主工程优化验证（`autonomous-optimization.md`）。
 - **语言 Profile 与审计参考**：位于 `profiles/` 与 `guides/`，提供自动化门禁建议与审计清单。
 
